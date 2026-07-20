@@ -1,6 +1,27 @@
-import type { CityMap, GridPos, Route, SimTower, SimUnit } from '../game/types';
+import type {
+  CityMap,
+  GridPos,
+  Projectile,
+  Route,
+  SimTower,
+  SimUnit,
+  TowerKind,
+} from '../game/types';
 
 const CELL = 16;
+
+function towerKindLabel(kind: TowerKind): string {
+  switch (kind) {
+    case 'splash':
+      return 'S';
+    case 'antiAir':
+      return 'AA';
+    case 'slow':
+      return 'Sl';
+    default:
+      return 'A';
+  }
+}
 
 export function mapPixelSize(map: CityMap): { w: number; h: number } {
   return { w: map.width * CELL, h: map.height * CELL };
@@ -29,6 +50,7 @@ export function drawCityMap(
     activeRouteId?: number;
     units?: SimUnit[];
     towers?: SimTower[];
+    projectiles?: Projectile[];
     coreHp?: number;
     coreMax?: number;
   } = {},
@@ -100,6 +122,7 @@ export function drawCityMap(
 
   if (opts.towers) {
     for (const tw of opts.towers) {
+      const half = 4 + Math.min(5, tw.level);
       if (tw.destroyed) {
         ctx.fillStyle = 'rgba(0,0,0,0.35)';
       } else {
@@ -112,7 +135,40 @@ export function drawCityMap(
                 ? '#2f8f7a'
                 : '#1c2420';
       }
-      ctx.fillRect(tw.x * CELL - 4, tw.y * CELL - 4, 8, 8);
+      ctx.fillRect(tw.x * CELL - half, tw.y * CELL - half, half * 2, half * 2);
+      if (!tw.destroyed) {
+        ctx.fillStyle = '#f2efe6';
+        ctx.font = '8px IBM Plex Mono, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          `${towerKindLabel(tw.kind)}${tw.level}`,
+          tw.x * CELL,
+          tw.y * CELL,
+        );
+        ctx.textAlign = 'start';
+        ctx.textBaseline = 'alphabetic';
+      }
+    }
+  }
+
+  if (opts.projectiles) {
+    for (const p of opts.projectiles) {
+      if (!p.alive) continue;
+      const x0 = p.x * CELL;
+      const y0 = p.y * CELL;
+      const x1 = p.tx * CELL;
+      const y1 = p.ty * CELL;
+      ctx.strokeStyle = p.splash > 0 ? 'rgba(179,58,58,0.85)' : 'rgba(28,36,32,0.8)';
+      ctx.lineWidth = p.splash > 0 ? 2 : 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.fillStyle = p.splash > 0 ? '#b33a3a' : '#1c2420';
+      ctx.beginPath();
+      ctx.arc(x0, y0, p.splash > 0 ? 2.5 : 1.75, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 

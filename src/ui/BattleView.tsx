@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { BALANCE } from '../game/constants';
-import type { CityMap, ReplayFrame, Route, SimTower, SimUnit } from '../game/types';
+import type {
+  CityMap,
+  Projectile,
+  ReplayFrame,
+  Route,
+  SimTower,
+  SimUnit,
+} from '../game/types';
 import { drawCityMap, mapPixelSize } from './mapRender';
 
 interface Props {
@@ -8,12 +15,24 @@ interface Props {
   routes?: Route[];
   units?: SimUnit[];
   towers?: SimTower[];
+  projectiles?: Projectile[];
   coreHp?: number;
+  /** Forces canvas redraw each simulation tick. */
+  tick?: number;
   /** When set, render from replay frame instead of live units. */
   frame?: ReplayFrame | null;
 }
 
-export function BattleView({ map, routes, units, towers, coreHp, frame }: Props) {
+export function BattleView({
+  map,
+  routes,
+  units,
+  towers,
+  projectiles,
+  coreHp,
+  tick,
+  frame,
+}: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -70,11 +89,12 @@ export function BattleView({ map, routes, units, towers, coreHp, frame }: Props)
         routes,
         units,
         towers,
+        projectiles,
         coreHp,
         coreMax: BALANCE.coreHp,
       });
     }
-  }, [map, routes, units, towers, coreHp, frame]);
+  }, [map, routes, units, towers, projectiles, coreHp, frame, tick]);
 
   return (
     <div className="map-stage">

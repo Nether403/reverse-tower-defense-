@@ -42,6 +42,45 @@ function hottestRoute(telemetry: WaveTelemetry): number {
   return best;
 }
 
+function biasedRoute(pattern: PatternFeatures): number {
+  let best = 0;
+  let bestShare = -1;
+  for (let i = 0; i < pattern.routeBias.length; i++) {
+    if (pattern.routeBias[i] > bestShare) {
+      bestShare = pattern.routeBias[i];
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Prefer EWMA route bias once confidence is established; else raw telemetry. */
+export function targetRoute(pattern: PatternFeatures, telemetry: WaveTelemetry): number {
+  if (pattern.confidence >= 0.35) return biasedRoute(pattern);
+  return hottestRoute(telemetry);
+}
+
+function routeProximity(zoneId: number, route: number): number {
+  return Math.abs(zoneId - route);
+}
+
+type CadenceBand = 'fast' | 'mid' | 'slow';
+
+function cadenceBand(timingCadence: number): CadenceBand {
+  if (timingCadence < 0.35) return 'fast';
+  if (timingCadence > 0.65) return 'slow';
+  return 'mid';
+}
+
+function adaptiveBudget(pattern: PatternFeatures): number {
+  return Math.floor(
+    BALANCE.baseAiBudget +
+      pattern.confidence * BALANCE.aiBudgetPerPattern +
+      pattern.mutationAggression * 4 +
+      (1 - pattern.timingCadence) * 3,
+  );
+}
+
 /**
  * After each wave: rebuild/upgrade based on telemetry + adaptive pattern difficulty.
  * Every structural change emits a concise textual explanation.
@@ -63,9 +102,7 @@ export function applyCityAiWaveResponse(args: {
   };
   const decisions: AiDecision[] = [];
 
-  const budget = Math.floor(
-    BALANCE.baseAiBudget + pattern.confidence * BALANCE.aiBudgetPerPattern,
-  );
+  const budget = adaptiveBudget(pattern);
   let spend = 0;
 
   const explain = (action: string, explanation: string) => {
@@ -75,79 +112,140 @@ export function applyCityAiWaveResponse(args: {
     state.explanations.push(explanation);
   };
 
-  // 1) Rebuild destroyed towers near hottest pressure
-  const hotRoute = hottestRoute(telemetry);
-  const destroyed = towers.filter((tw) => tw.destroyed);
-  destroyed.sort((a, b) => {
-    // Prefer towers closer to left (spawn) when route 0 hot, etc. — simple: by zone id proximity to route
-    const aScore = Math.abs(a.zoneId - hotRoute);
-    const bScore = Math.abs(b.zoneId - hotRoute);
-    return aScore - bScore;
-  });
-
-  for (const tw of destroyed) {
-    if (spend + BALANCE.rebuildCost > budget) break;
-    tw.destroyed = false;
-    tw.hp = tw.maxHp;
-    tw.level = Math.max(1, tw.level);
-    spend += BALANCE.rebuildCost;
-    explain(
-      'rebuild',
-      `Rebuilt ${tw.kind} tower in ${zoneName(zones, tw.zoneId)} after losses on route ${hotRoute}.`,
-    );
-  }
-
-  // 2) Retype / upgrade toward counters
+  const hotRoute = targetRoute(pattern, telemetry);
+  const band = cadenceBand(pattern.timingCadence);
+  const highAggression = pattern.mutationAggression > 0.55;
+  const retypeThreshold = highAggression ? 0.15 : 0.25;
   const kind = counterKind(pattern);
-  const living = towers.filter((tw) => !tw.destroyed);
-  living.sort((a, b) => a.level - b.level);
 
-  for (const tw of living) {
-    if (spend + BALANCE.upgradeCost > budget) break;
-    const needsRetype = tw.kind !== kind && pattern.confidence > 0.25;
-    if (needsRetype) {
-      const prev = tw.kind;
-      tw.kind = kind;
-      tw.level += 1;
-      tw.dps *= 1.15;
-      tw.range += 0.2;
-      tw.maxHp += 20;
-      tw.hp = tw.maxHp;
-      spend += BALANCE.upgradeCost;
-      explain(
-        'retype',
-        `Converted ${prev} → ${kind} in ${zoneName(zones, tw.zoneId)} to counter observed ${kind === 'splash' ? 'swarm' : kind === 'antiAir' ? 'flyer' : kind === 'slow' ? 'tank' : 'mixed'} pressure.`,
+  const cadenceNote =
+    band === 'fast' ? 'fast cadence' : band === 'slow' ? 'slow cadence' : 'steady cadence';
+  const aggressionNote = highAggression ? ' under high mutation aggression' : '';
+  const biasNote =
+    pattern.confidence >= 0.35
+      ? `biased route ${hotRoute}`
+      : `route ${hotRoute}`;
+
+  const doRebuild = () => {
+    const destroyed = towers
+      .filter((tw) => tw.destroyed)
+      .sort(
+        (a, b) =>
+          routeProximity(a.zoneId, hotRoute) - routeProximity(b.zoneId, hotRoute),
       );
-    } else if (tw.level < 5) {
-      tw.level += 1;
-      tw.dps *= 1.12;
-      tw.maxHp += 15;
-      tw.hp = Math.min(tw.maxHp, tw.hp + 15);
-      spend += BALANCE.upgradeCost;
+
+    for (const tw of destroyed) {
+      if (spend + BALANCE.rebuildCost > budget) break;
+      tw.destroyed = false;
+      tw.hp = tw.maxHp;
+      tw.level = Math.max(1, tw.level);
+      spend += BALANCE.rebuildCost;
       explain(
-        'upgrade',
-        `Upgraded ${tw.kind} to Lv${tw.level} in ${zoneName(zones, tw.zoneId)} (pattern confidence ${(pattern.confidence * 100).toFixed(0)}%).`,
+        'rebuild',
+        `Rebuilt ${tw.kind} tower in ${zoneName(zones, tw.zoneId)} covering ${biasNote} (${cadenceNote})${aggressionNote}.`,
       );
     }
-  }
+  };
 
-  // 3) Reinforce hottest zone if budget remains
-  if (spend < budget && living.length) {
-    const target = living[hotRoute % living.length];
-    target.dps *= 1.08;
-    target.range += 0.15;
+  const doUpgradeRetype = () => {
+    const living = towers
+      .filter((tw) => !tw.destroyed)
+      .sort((a, b) => {
+        const levelDiff = a.level - b.level;
+        if (levelDiff !== 0) return levelDiff;
+        return routeProximity(a.zoneId, hotRoute) - routeProximity(b.zoneId, hotRoute);
+      });
+
+    for (const tw of living) {
+      if (spend + BALANCE.upgradeCost > budget) break;
+      const needsRetype = tw.kind !== kind && pattern.confidence > retypeThreshold;
+      if (needsRetype) {
+        const prev = tw.kind;
+        tw.kind = kind;
+        tw.level += 1;
+        tw.dps *= 1.15;
+        tw.range += 0.2;
+        tw.maxHp += 20;
+        tw.hp = tw.maxHp;
+        spend += BALANCE.upgradeCost;
+        const pressure =
+          kind === 'splash'
+            ? 'swarm'
+            : kind === 'antiAir'
+              ? 'flyer'
+              : kind === 'slow'
+                ? 'tank'
+                : 'mixed';
+        explain(
+          'retype',
+          `Converted ${prev} → ${kind} in ${zoneName(zones, tw.zoneId)} to counter ${pressure} on ${biasNote} (${cadenceNote})${aggressionNote}.`,
+        );
+      } else if (tw.level < 5) {
+        tw.level += 1;
+        tw.dps *= 1.12;
+        tw.maxHp += 15;
+        tw.hp = Math.min(tw.maxHp, tw.hp + 15);
+        spend += BALANCE.upgradeCost;
+        explain(
+          'upgrade',
+          `Upgraded ${tw.kind} to Lv${tw.level} in ${zoneName(zones, tw.zoneId)} (${cadenceNote}, confidence ${(pattern.confidence * 100).toFixed(0)}%)${aggressionNote}.`,
+        );
+      }
+    }
+  };
+
+  const doReinforce = () => {
+    const living = towers
+      .filter((tw) => !tw.destroyed)
+      .sort(
+        (a, b) =>
+          routeProximity(a.zoneId, hotRoute) - routeProximity(b.zoneId, hotRoute),
+      );
+    if (!living.length) return;
+
+    // Low aggression + low core damage: skip reinforce (favor hold/upgrade).
+    if (!highAggression && telemetry.coreDamage < 5 && spend > 0) return;
+
+    const remaining = budget - spend;
+    if (remaining < 1) return;
+
+    const target = living[0];
+    const dpsMul = highAggression ? 1.12 : 1.08;
+    const rangeAdd = highAggression ? 0.25 : 0.15;
+    target.dps *= dpsMul;
+    target.range += rangeAdd;
     spend += 1;
     explain(
       'reinforce',
-      `Reinforced defenses covering route ${hotRoute} after ${telemetry.coreDamage.toFixed(0)} core damage this wave.`,
+      `Reinforced ${target.kind} covering ${biasNote} after ${telemetry.coreDamage.toFixed(0)} core damage (${cadenceNote})${aggressionNote}.`,
     );
+  };
+
+  // Cadence-driven spend priority
+  if (band === 'fast') {
+    doRebuild();
+    doReinforce();
+    doUpgradeRetype();
+  } else if (band === 'slow') {
+    doUpgradeRetype();
+    doRebuild();
+    doReinforce();
+  } else {
+    // mid: rebuild → upgrade → reinforce (legacy order)
+    doRebuild();
+    doUpgradeRetype();
+    doReinforce();
   }
 
-  // Always emit at least one explanation summarizing analysis if somehow nothing spent
+  // High aggression: prefer an extra reinforce after upgrades if budget remains
+  if (highAggression && spend < budget) {
+    doReinforce();
+  }
+
   if (decisions.length === 0) {
     explain(
       'hold',
-      `Held fortifications steady; telemetry showed limited breach progress (core dmg ${telemetry.coreDamage.toFixed(0)}).`,
+      `Held fortifications steady; telemetry showed limited breach progress (core dmg ${telemetry.coreDamage.toFixed(0)}, ${cadenceNote}).`,
     );
   }
 
