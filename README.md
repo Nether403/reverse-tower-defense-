@@ -36,4 +36,4 @@ Strategies exercised: pure rush, pure tank, triple-route split, extreme mutation
 
 ## Project layout
 
-See `src/game/` for simulation systems and `src/ui/` for the strategic planning / battle UI.
+See `src/game/` for simulation systems and `src/ui/` for the strategic planning / battle UI. Product requirements live in `prd/reverse-tower-defense.md`.
