@@ -1,38 +1,39 @@
-# Walking Machine Management Sim
+# Reverse Tower Defense
 
-Godot 4 management simulation set inside an enormous walking machine.
+A browser game where **you plan and launch monster invasions** instead of defending. The city fights back with an adaptive AI that explains every rebuild and upgrade.
 
-## Requirements
-
-- Godot 4.3+ (`godot` on PATH)
-
-## Run
+## Play
 
 ```bash
-godot --path . 
+npm install
+npm run dev
 ```
 
-## Tests
+Open the local URL Vite prints. On the planning screen:
+
+1. **Draw up to 3 routes** on the procedurally generated city grid  
+2. **Pick creatures** from the fixed roster and **drag-and-drop** a formation (max 50)  
+3. Tune **mutation sliders** (±20–100% on base stats)  
+4. Set **wave intervals** (10–60s) and launch  
+
+After each wave the defending city analyzes your attack, adapts, and prints a short explanation of every change. When the battle ends, scrub the **1 Hz replay** of unit positions and AI decisions.
+
+## Stack
+
+- Vite + React + TypeScript  
+- Pure TS simulation core (fixed timestep physics, A* pathfinding, procgen, AI, replay)  
+- Vitest for unit + balance tests  
+
+## Balance gate
+
+No single scripted strategy may exceed **60% win rate across 10 seeded runs**.
 
 ```bash
-godot --headless --path . -s addons/gut/gut_cmdln.gd -gdir=res://tests -gexit
+npm test
 ```
 
-## Controls
+Strategies exercised: pure rush, pure tank, triple-route split, extreme mutation glass cannon, slow siege. Tune knobs in `src/game/constants.ts` (`BALANCE`) if the harness fails after gameplay changes.
 
-| Key | Action |
-|-----|--------|
-| Space | Pause |
-| 1 / 2 / 3 | Sim speed |
-| H | Halt / resume |
-| R | Reset scenario |
+## Project layout
 
-Command Deck UI: speed slider, halt for repairs, secure cargo, Bridge / Systems / Society / Interior tabs.
-
-## Win
-
-Reach world x ≥ 1200 (anchorage) with population ≥ 5 and hull intact.
-
-## Lose
-
-Power failure, hull collapse, morale mutiny, or population below floor.
+See `src/game/` for simulation systems and `src/ui/` for the strategic planning / battle UI.
