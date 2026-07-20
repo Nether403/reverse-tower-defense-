@@ -190,7 +190,9 @@ export default function App() {
               routes={battle.plan.routes}
               units={battle.world.units}
               towers={battle.world.towers}
+              projectiles={battle.world.projectiles}
               coreHp={battle.world.coreHp}
+              tick={tick}
             />
             <div className="stat-line">
               <span>t = {battle.world.t.toFixed(1)}s</span>
@@ -203,7 +205,11 @@ export default function App() {
               </span>
             </div>
           </div>
-          <AiExplanationFeed decisions={battle.ai.decisions} />
+          <AiExplanationFeed
+            decisions={battle.ai.decisions}
+            confidence={battle.pattern.confidence}
+            tick={tick}
+          />
         </div>
       )}
 
@@ -240,7 +246,10 @@ export default function App() {
               Plan Another Siege
             </button>
           </div>
-          <AiExplanationFeed decisions={battle.ai.decisions} />
+          <AiExplanationFeed
+            decisions={battle.ai.decisions}
+            confidence={battle.pattern.confidence}
+          />
         </div>
       )}
 
@@ -250,6 +259,7 @@ export default function App() {
             map={battle.map}
             routes={battle.plan.routes}
             frame={battle.replay.frames[replayIndex] ?? null}
+            tick={replayIndex}
           />
           <ReplayControls
             frames={battle.replay.frames}

@@ -21,10 +21,27 @@ export function clampFormation(formation: FormationSlot[]): FormationSlot[] {
   return formation.slice(0, MAX_FORMATION_UNITS);
 }
 
+/**
+ * Renumber routes to 0..n-1 and remap formation routeIds via the same old→new map.
+ * Unknown / stale route ids clamp to 0.
+ */
 export function validatePlan(plan: BattlePlan): BattlePlan {
+  const sliced = plan.routes.slice(0, MAX_ROUTES);
+  const idMap = new Map<number, number>();
+  sliced.forEach((r, i) => {
+    idMap.set(r.id, i);
+  });
+  const routes = sliced.map((r, i) => ({
+    id: i,
+    cells: r.cells.map((c) => ({ x: c.x, y: c.y })),
+  }));
+  const formation = clampFormation(plan.formation).map((slot) => ({
+    ...slot,
+    routeId: idMap.has(slot.routeId) ? idMap.get(slot.routeId)! : 0,
+  }));
   return {
-    routes: clampRoutes(plan.routes),
-    formation: clampFormation(plan.formation),
+    routes,
+    formation,
     mutations: plan.mutations,
     waveInterval: clampWaveInterval(plan.waveInterval),
     waveCount: Math.max(1, Math.min(8, plan.waveCount)),

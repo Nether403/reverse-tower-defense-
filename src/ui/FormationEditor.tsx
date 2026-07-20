@@ -17,6 +17,30 @@ function slotAt(formation: FormationSlot[], ox: number, oy: number): FormationSl
   return formation.find((s) => s.ox === ox && s.oy === oy);
 }
 
+/** Move or swap a formation slot. Preserves each unit's routeId. */
+export function moveOrSwapFormation(
+  formation: FormationSlot[],
+  fromOx: number,
+  fromOy: number,
+  toOx: number,
+  toOy: number,
+): FormationSlot[] {
+  const moving = slotAt(formation, fromOx, fromOy);
+  if (!moving) return formation;
+  if (fromOx === toOx && fromOy === toOy) return formation;
+
+  const without = formation.filter((s) => !(s.ox === fromOx && s.oy === fromOy));
+  const blocked = slotAt(without, toOx, toOy);
+  if (blocked) {
+    return [
+      ...without.filter((s) => !(s.ox === toOx && s.oy === toOy)),
+      { ...moving, ox: toOx, oy: toOy },
+      { ...blocked, ox: fromOx, oy: fromOy },
+    ];
+  }
+  return [...without, { ...moving, ox: toOx, oy: toOy }];
+}
+
 export function FormationEditor({
   formation,
   selectedCreature,
@@ -49,20 +73,7 @@ export function FormationEditor({
     }
     try {
       const { ox, oy } = JSON.parse(raw) as { ox: number; oy: number };
-      const moving = slotAt(formation, ox, oy);
-      if (!moving) return;
-      const without = formation.filter((s) => !(s.ox === ox && s.oy === oy));
-      const blocked = slotAt(without, tox, toy);
-      const next = blocked
-        ? without.map((s) =>
-            s.ox === tox && s.oy === toy ? { ...moving, ox: tox, oy: toy } : s,
-          )
-        : [...without, { ...moving, ox: tox, oy: toy }];
-      // If we replaced, remove old at target first properly:
-      const cleaned = next.filter(
-        (s, i, arr) => arr.findIndex((t) => t.ox === s.ox && t.oy === s.oy) === i,
-      );
-      onChange(cleaned);
+      onChange(moveOrSwapFormation(formation, ox, oy, tox, toy));
     } catch {
       place(tox, toy);
     }
@@ -72,8 +83,9 @@ export function FormationEditor({
     <div className="panel">
       <h2>Formation</h2>
       <p className="hint">
-        Click to place/remove. Drag to rearrange. Cap {MAX_FORMATION_UNITS} —{' '}
-        {formation.length}/{MAX_FORMATION_UNITS} on route {activeRouteId}.
+        Click to place/remove on active route {activeRouteId}. Drag to rearrange
+        (swap keeps each unit&apos;s route). Cap {MAX_FORMATION_UNITS} —{' '}
+        {formation.length}/{MAX_FORMATION_UNITS}.
       </p>
       <div className="formation-board" role="grid" aria-label="Formation editor">
         {Array.from({ length: ROWS }, (_, row) =>
@@ -82,6 +94,7 @@ export function FormationEditor({
             const oy = row - Math.floor(ROWS / 2);
             const slot = slotAt(formation, ox, oy);
             const color = slot ? getCreature(slot.creatureId).color : undefined;
+            const abbr = slot ? slot.creatureId.slice(0, 2) : '';
             return (
               <div
                 key={`${ox},${oy}`}
@@ -92,9 +105,13 @@ export function FormationEditor({
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => onDrop(e, ox, oy)}
                 onClick={() => place(ox, oy)}
-                title={slot ? `${slot.creatureId} → route ${slot.routeId}` : 'Empty'}
+                title={
+                  slot
+                    ? `${slot.creatureId} → route ${slot.routeId}`
+                    : `Empty — place on route ${activeRouteId}`
+                }
               >
-                {slot ? slot.creatureId.slice(0, 2) : ''}
+                {slot ? `${abbr}·${slot.routeId}` : ''}
               </div>
             );
           }),

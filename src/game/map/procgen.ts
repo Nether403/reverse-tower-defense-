@@ -61,8 +61,40 @@ function overlaps(a: Zone, b: Zone, pad = 1): boolean {
   );
 }
 
+function placeTowerSlots(cells: CellType[][], z: Zone): void {
+  z.towerSlots = [];
+  const slots: GridPos[] = [
+    { x: z.x, y: z.y + Math.floor(z.h / 2) },
+    { x: z.x + z.w - 1, y: z.y + Math.floor(z.h / 2) },
+    { x: z.x + Math.floor(z.w / 2), y: z.y },
+  ];
+  for (const s of slots) {
+    if (cells[s.y]?.[s.x] === 'road' || cells[s.y]?.[s.x] === 'tower') {
+      cells[s.y][s.x] = 'tower';
+      if (!z.towerSlots.some((t) => t.x === s.x && t.y === s.y)) {
+        z.towerSlots.push(s);
+      }
+    }
+  }
+  // Guarantee at least one slot: force center of zone
+  if (z.towerSlots.length === 0) {
+    const cx = z.x + Math.floor(z.w / 2);
+    const cy = z.y + Math.floor(z.h / 2);
+    if (cells[cy]?.[cx] !== undefined && cells[cy][cx] !== 'core' && cells[cy][cx] !== 'spawn') {
+      cells[cy][cx] = 'tower';
+      z.towerSlots.push({ x: cx, y: cy });
+    }
+  }
+}
+
+function carveAndArmZone(cells: CellType[][], z: Zone): void {
+  carveRect(cells, z.x, z.y, z.w, z.h, 'road');
+  placeTowerSlots(cells, z);
+}
+
 /**
  * Procedurally generate a city with 5–10 distinct defensive zones.
+ * Every zone is carved, has ≥1 tower slot, and every spawn reaches the core.
  */
 export function generateCity(seed: number): CityMap {
   const rng = createRng(seed);
@@ -99,28 +131,56 @@ export function generateCity(seed: number): CityMap {
     zones.push(candidate);
   }
 
+  // Pad to minimum with properly placed, non-overlapping zones
+  let padAttempts = 0;
+  while (zones.length < ZONE_COUNT_MIN && padAttempts < 300) {
+    padAttempts++;
+    const w = 4;
+    const h = 3;
+    const x = randInt(rng, 2, width - w - 3);
+    const y = randInt(rng, 1, height - h - 1);
+    const candidate: Zone = {
+      id: zones.length,
+      role: pick(rng, ZONE_ROLES),
+      x,
+      y,
+      w,
+      h,
+      towerSlots: [],
+    };
+    if (zones.some((z) => overlaps(candidate, z))) continue;
+    zones.push(candidate);
+  }
+
+  // Last-resort linear placement if RNG still couldn't fit enough zones
+  while (zones.length < ZONE_COUNT_MIN) {
+    const idx = zones.length;
+    const w = 4;
+    const h = 3;
+    const x = Math.min(width - w - 3, 2 + (idx % 6) * 5);
+    const y = Math.min(height - h - 1, 2 + Math.floor(idx / 6) * 5);
+    const candidate: Zone = {
+      id: idx,
+      role: ZONE_ROLES[idx % ZONE_ROLES.length],
+      x,
+      y,
+      w,
+      h,
+      towerSlots: [],
+    };
+    // Allow slight overlap for last resort — still carve & arm
+    zones.push(candidate);
+  }
+
   // Ensure keep near right side (city heart)
   if (!zones.some((z) => z.role === 'keep')) {
     zones[zones.length - 1].role = 'keep';
   }
   const keep = zones.find((z) => z.role === 'keep') ?? zones[zones.length - 1];
 
-  // Carve zones as roads / plazas
+  // Carve zones as roads / plazas and place tower slots
   for (const z of zones) {
-    const fill: CellType = z.role === 'wall' ? 'road' : 'road';
-    carveRect(cells, z.x, z.y, z.w, z.h, fill);
-    // Tower slots along zone perimeter midpoints
-    const slots: GridPos[] = [
-      { x: z.x, y: z.y + Math.floor(z.h / 2) },
-      { x: z.x + z.w - 1, y: z.y + Math.floor(z.h / 2) },
-      { x: z.x + Math.floor(z.w / 2), y: z.y },
-    ];
-    for (const s of slots) {
-      if (cells[s.y]?.[s.x] === 'road') {
-        cells[s.y][s.x] = 'tower';
-        z.towerSlots.push(s);
-      }
-    }
+    carveAndArmZone(cells, z);
   }
 
   // Connect zones with roads (MST-ish by nearest)
@@ -150,7 +210,6 @@ export function generateCity(seed: number): CityMap {
   ];
   for (const s of spawns) {
     cells[s.y][s.x] = 'spawn';
-    // road into nearest zone
     const nearest = centers.reduce((a, b) =>
       Math.abs(a.x - s.x) + Math.abs(a.y - s.y) < Math.abs(b.x - s.x) + Math.abs(b.y - s.y) ? a : b,
     );
@@ -158,35 +217,57 @@ export function generateCity(seed: number): CityMap {
     cells[s.y][s.x] = 'spawn';
   }
 
-  // Core in keep
+  // Core in keep — avoid overwriting if we placed a tower there; prefer keep center
   const core: GridPos = {
     x: keep.x + Math.floor(keep.w / 2),
     y: keep.y + Math.floor(keep.h / 2),
   };
+  // Remove tower slot that collides with core
+  keep.towerSlots = keep.towerSlots.filter((s) => !(s.x === core.x && s.y === core.y));
+  if (keep.towerSlots.length === 0) {
+    const alt = { x: keep.x, y: keep.y + Math.floor(keep.h / 2) };
+    if (!(alt.x === core.x && alt.y === core.y)) {
+      cells[alt.y][alt.x] = 'tower';
+      keep.towerSlots.push(alt);
+    }
+  }
   cells[core.y][core.x] = 'core';
 
-  // Ensure path from each spawn — widen a horizontal corridor fallback
+  // Ensure path from each spawn — corridor fallback
   for (const s of spawns) {
     carveLine(cells, s, core, 'road');
     cells[s.y][s.x] = 'spawn';
   }
   cells[core.y][core.x] = 'core';
 
-  // Mark untouched as empty exterior (visual) — keep walls as fortification
-  // Leave walls as walls for atmosphere; roads already carved.
-
-  // Guarantee zone count in range (pad if needed)
-  while (zones.length < ZONE_COUNT_MIN) {
-    const role = pick(rng, ZONE_ROLES);
-    zones.push({
-      id: zones.length,
-      role,
-      x: 2 + zones.length * 2,
-      y: 2,
-      w: 4,
-      h: 3,
-      towerSlots: [],
-    });
+  // Re-assert tower cells weren't wiped by road corridors (except core/spawn)
+  for (const z of zones) {
+    for (const s of z.towerSlots) {
+      if (cells[s.y][s.x] !== 'core' && cells[s.y][s.x] !== 'spawn') {
+        cells[s.y][s.x] = 'tower';
+      }
+    }
+    // Drop slots that landed on core/spawn
+    z.towerSlots = z.towerSlots.filter(
+      (s) => cells[s.y][s.x] === 'tower',
+    );
+    if (z.towerSlots.length === 0) {
+      placeTowerSlots(cells, z);
+      // If core still occupies center, try a corner
+      if (z.towerSlots.length === 0) {
+        for (const s of [
+          { x: z.x, y: z.y },
+          { x: z.x + z.w - 1, y: z.y },
+          { x: z.x, y: z.y + z.h - 1 },
+        ]) {
+          if (cells[s.y]?.[s.x] !== 'core' && cells[s.y]?.[s.x] !== 'spawn') {
+            cells[s.y][s.x] = 'tower';
+            z.towerSlots.push(s);
+            break;
+          }
+        }
+      }
+    }
   }
 
   return { width, height, cells, zones: zones.slice(0, ZONE_COUNT_MAX), spawns, core, seed };
